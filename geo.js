@@ -205,7 +205,7 @@ module.exports = function geo(app, io, verify) {
   function lobby(code, name) {
     let L = lobbies.get(code);
     if (!L) { L = { id: Math.random().toString(36).slice(2, 10), code, name, players: new Map(), host: null, phase: "lobby", set: { ...DEF }, round: 0, loc: null, until: 0, history: [], chat: [], seq: 0 }; lobbies.set(code, L);
-      DB.loadSettings("geo", code).then((st) => { if (st && L.phase === "lobby") Object.assign(L.set, st); });
+      if (!code.includes("#T")) DB.loadSettings("geo", code).then((st) => { if (st && L.phase === "lobby") Object.assign(L.set, st); });
       DB.top("geo", code).then((t) => { if (t) L.top = t; }); }
     return L;
   }
@@ -234,7 +234,8 @@ module.exports = function geo(app, io, verify) {
     L.last = { lat: L.loc.lat, lon: L.loc.lon, res, credit: L.loc.credit || null };
     L.history.push(L.last);
     L.phase = L.round >= L.set.rounds ? "final" : "result";
-    if (L.phase === "final") {
+    if (L.phase === "final" && L.tourn) tFinish(L);
+    else if (L.phase === "final") {
       const ps = [...L.players.values()].filter((p) => p.inGame), best = Math.max(0, ...ps.map((p) => p.total || 0));
       DB.addStats("geo", L.code, ps.map((p) => ({ u: p.uid, n: p.name, win: (p.total || 0) === best && best > 0, pts: p.total || 0 }))).then(() => DB.top("geo", L.code)).then((t) => { if (t) { L.top = t; emit(L); } });
     } L.until = L.phase === "result" ? now() + 15000 : 0;
@@ -245,7 +246,8 @@ module.exports = function geo(app, io, verify) {
   function view(L, me) {
     const t = now();
     return {
-      ph: L.phase, cls: L.name, host: L.host === me.uid, me: me.uid, set: L.set, round: L.round, left: L.until ? Math.max(0, Math.ceil((L.until - t) / 1000)) : L.phase === "guess" ? L.set.time : 0, waiting: L.phase === "guess" && !L.until, room: L.id, gkey: L.loc && L.loc.kind === "sv" ? GKEY : null,
+      tn: L.tourn ? undefined : tnInfo(me.uid), tl: L.tourn ? tlInfo(L) : undefined,
+      ph: L.phase, cls: L.name, host: !L.tourn && L.host === me.uid, me: me.uid, set: L.set, round: L.round, left: L.until ? Math.max(0, Math.ceil((L.until - t) / 1000)) : L.phase === "guess" ? L.set.time : 0, waiting: L.phase === "guess" && !L.until, room: L.id, gkey: L.loc && L.loc.kind === "sv" ? GKEY : null,
       loc: L.phase === "guess" && L.loc ? (L.loc.kind === "sv" ? { kind: "sv", pano: L.loc.pano } : L.loc.kind === "mly" ? { kind: "mly", id: L.loc.id, token: MLY, thumb: !!L.loc.thumb } : L.loc.kind === "pano" ? { kind: "pano", n: L.loc.steps.length, start: L.loc.start, yaw: L.loc.steps.map((x) => x.yaw) } : { kind: "photo", n: L.loc.photos.length }) : null,
       last: L.phase === "result" || L.phase === "final" ? L.last : null, history: L.phase === "final" ? L.history.map((h) => ({ lat: h.lat, lon: h.lon })) : null,
       pl: [...L.players.values()].map((p) => ({ u: p.uid, n: p.name, c: p.color, h: p.uid === L.host, g: p.inGame, done: !!p.guess, total: p.total || 0, on: !!p.sock })),
@@ -254,12 +256,72 @@ module.exports = function geo(app, io, verify) {
   }
   function emit(L) { for (const p of L.players.values()) { if (!p.sock) continue; const v = JSON.stringify(view(L, p)); if (v !== p.last) { p.last = v; p.sock.emit("s", JSON.parse(v)); } } }
   const COLORS = 12;
+  /* ---------- toernooien (beheer.html): ready in de klaslobby, partij in een eigen lobby ---------- */
+  let TOURN = [];
+  async function pollTourn() {
+    const r = await DB.rpc("srv_tourn_open", { p_game: "geoguess" });
+    if (!Array.isArray(r)) return;
+    TOURN = r;
+    for (const m of r) if (m.status === "live") ensureTL(m);
+  }
+  setInterval(pollTourn, 4000); setTimeout(pollTourn, 2000);
+  const tMatchOf = (uid) => TOURN.find((m) => m.sides.some((sd) => sd.uids.includes(uid)));
+  function tnInfo(uid) {
+    const m = tMatchOf(uid); if (!m) return undefined;
+    return { m: m.match, nm: m.name, st: m.status, fin: !!m.final, me: m.ready_uids.includes(uid),
+      sides: m.sides.map((sd) => ({ nm: sd.name, r: sd.uids.filter((u) => m.ready_uids.includes(u)).length, n: sd.uids.length, me: sd.uids.includes(uid) })) };
+  }
+  function tlInfo(L) {
+    const T = L.tourn, need = T.sides.flatMap((sd) => sd.uids), here = need.filter((u) => L.players.get(u)?.sock).length;
+    return { nm: T.name, done: !!T.done, wait: L.phase === "lobby" ? Math.max(0, Math.ceil((T.at + 90000 - now()) / 1000)) : 0, here, need: need.length };
+  }
+  function ensureTL(m) {
+    const code = `${m.cls}#T${m.match}`;
+    if (lobbies.has(code)) return lobbies.get(code);
+    const L = lobby(code, `🏆 ${String(m.name).slice(0, 30)}`);
+    L.set = { ...L.set, rounds: Math.max(1, Math.min(10, Math.round(+(m.cfg && m.cfg.rounds) || 5))), time: 90, region: "world" };
+    L.tourn = { match: m.match, cls: m.cls, name: m.name, sides: m.sides.map((sd) => ({ id: sd.id, name: sd.name, uids: sd.uids })), at: now() };
+    L.host = null;
+    sys(L, `🏆 Toernooipartij: ${L.set.rounds} rondes, de hoogste score gaat door.`);
+    for (const C of lobbies.values()) if (!C.tourn && C.code === m.cls) for (const q of C.players.values()) if (q.sock && L.tourn.sides.some((sd) => sd.uids.includes(q.uid))) q.sock.emit("tgo", m.match);
+    return L;
+  }
+  function tStep(L) {
+    const T = L.tourn; L.host = null;
+    if (T.done) { if (now() - T.done > 15000 && !T.sent) { T.sent = true; for (const q of L.players.values()) q.sock?.emit("tdone"); } return; }
+    if (L.phase !== "lobby") return;
+    const here = T.sides.map((sd) => sd.uids.some((u) => L.players.get(u)?.sock));
+    const all = T.sides.every((sd) => sd.uids.every((u) => L.players.get(u)?.sock));
+    if (!all && now() - T.at < 90000) return;
+    if (here.filter(Boolean).length >= 2) {
+      L.round = 0; L.history = []; for (const q of L.players.values()) { q.total = 0; q.inGame = true; q.guess = null; }
+      sys(L, all ? "🏆 Iedereen is er: we beginnen!" : "🏆 Tijd om: we beginnen met wie er is."); nextRound(L); return;
+    }
+    const order = here.map((h, i) => [h, i]).sort((a, b) => b[0] - a[0]).map(([, i]) => i);
+    sys(L, here.some(Boolean) ? `🏆 Te weinig spelers opgedaagd: ${T.sides[order[0]].name} gaat door.` : "🏆 Niemand kwam opdagen.");
+    tSend(L, here.some(Boolean) ? order : null);
+  }
+  function tFinish(L) {
+    const T = L.tourn;
+    const score = (i) => Math.max(-1, ...T.sides[i].uids.map((u) => (L.players.get(u) ? L.players.get(u).total || 0 : -1)));
+    const order = T.sides.map((_, i) => i).sort((a, b) => score(b) - score(a));
+    sys(L, `🏆 ${T.sides[order[0]].name} wint deze partij! Over enkele seconden ga je terug naar je klaslobby.`);
+    tSend(L, order);
+  }
+  function tSend(L, order) {
+    const T = L.tourn; if (T.done) return; T.done = now();
+    const ids = T.sides.map((sd) => sd.id);
+    DB.rpc("srv_tourn_report", { p_match: T.match, p_rank: order ? order.map((i) => ids[i]) : ids, p_draw: !order }).then((r) => { if (!r) console.warn("[tourn] rapport mislukt", T.match); pollTourn(); });
+  }
+
+
 
   setInterval(() => {
     for (const L of lobbies.values()) {
       for (const p of L.players.values()) if (!p.sock && now() - p.goneAt > 60000) L.players.delete(p.uid);
-      if (!L.players.size) { lobbies.delete(L.code); P.drop(L.code); continue; }
-      if (!L.players.has(L.host)) L.host = L.players.keys().next().value;
+      if (!L.players.size && !(L.tourn && !L.tourn.done && now() - L.tourn.at < 240000)) { lobbies.delete(L.code); P.drop(L.code); continue; }
+      if (L.tourn) tStep(L);
+      else if (!L.players.has(L.host)) L.host = L.players.keys().next().value;
       const inG = [...L.players.values()].filter((p) => p.inGame);
       if (L.phase === "guess" && !L.until && (now() >= L.waitUntil || inG.filter((p) => p.sock).every((p) => p.ready === L.round))) { L.until = now() + L.set.time * 1000; emit(L); }
       if (L.phase === "guess" && ((L.until && now() >= L.until) || (inG.length && inG.every((p) => p.guess)))) endRound(L);
@@ -272,17 +334,32 @@ module.exports = function geo(app, io, verify) {
     await P.restored;
     const tk = verify(sock.handshake.auth?.t);
     if (!tk) { sock.emit("fatal", "Your ticket is invalid or expired. Open the game again from the extension."); return sock.disconnect(true); }
-    const L = lobby(tk.c, clean(tk.cn || tk.c, 40));
+    const tmId = Math.floor(+sock.handshake.auth?.tm || 0);
+    const TL = tmId ? [...lobbies.values()].find((x) => x.tourn && !x.tourn.done && x.tourn.match === tmId && x.tourn.cls === tk.c && x.tourn.sides.some((sd) => sd.uids.includes(tk.u))) : null;
+    const L = TL || lobby(tk.c, clean(tk.cn || tk.c, 40));
+    if (tmId && !TL) setTimeout(() => sock.emit("tdone"), 500);
     let p = L.players.get(tk.u);
     if (p) { if (p.sock && p.sock !== sock) { p.sock.emit("fatal", "You are already playing in another window."); p.sock.disconnect(true); } }
     else {
       const used = new Set([...L.players.values()].map((q) => q.color));
       let c = 0; while (used.has(c) && c < COLORS - 1) c++;
       p = { uid: tk.u, name: clean(tk.n, 20) || "Player", color: c, total: 0, inGame: L.phase === "lobby" || L.phase === "final" };
-      L.players.set(p.uid, p); if (!L.host) L.host = p.uid;
+      L.players.set(p.uid, p); if (!L.host && !L.tourn) L.host = p.uid;
       sys(L, `${p.name} joined.`);
     }
     p.sock = sock; p.goneAt = 0; emit(L);
+    { // sessiesleutel (6 uur): opnieuw verbinden (bv. naar een toernooipartij) werkt ook als het korte ticket verlopen is
+      const body = Buffer.from(JSON.stringify({ u: tk.u, c: tk.c, cn: tk.cn, n: tk.n, h: !!tk.h, exp: Math.floor(Date.now() / 1000) + 6 * 3600 })).toString("base64url");
+      if (process.env.AU_SECRET) sock.emit("sess", body + "." + require("crypto").createHmac("sha256", process.env.AU_SECRET).update(body).digest("base64url"));
+    }
+    let tBusy = 0;
+    sock.on("tready", async (on) => {
+      if (L.tourn || now() - tBusy < 1500) return; tBusy = now();
+      const m = tMatchOf(p.uid); if (!m || m.status !== "ready") return;
+      const r = await DB.rpc("srv_tourn_ready", { p_match: m.match, p_uid: p.uid, p_ready: !!on });
+      if (!r) sock.emit("toast", "🏆 Ready melden lukte niet, probeer opnieuw.");
+      await pollTourn(); p.last = null; emit(L);
+    });
     sock.on("settings", (d) => {
       if (L.host !== p.uid || (L.phase !== "lobby" && L.phase !== "final") || !d) return;
       if ([3, 5, 7, 10].includes(d.rounds)) L.set.rounds = d.rounds;

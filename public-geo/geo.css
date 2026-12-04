@@ -86,3 +86,12 @@ button{font:inherit;cursor:pointer}
 .vcover{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:radial-gradient(circle at 50% 40%,#1b2a44,#070b14);color:#cfe3ff;font:600 16px system-ui}
 .vcover .spin{width:54px;height:54px;border-radius:50%;border:5px solid #ffffff22;border-top-color:#4dd8ff;animation:vspin .9s linear infinite}
 @keyframes vspin{to{transform:rotate(360deg)}}
+
+/* toernooi-melding */
+.tnb{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:2000;display:flex;align-items:center;gap:16px;padding:12px 18px;border-radius:14px;background:rgba(10,20,40,.94);border:2px solid #ffc93c;color:#fff;font-size:15px;box-shadow:0 10px 40px #000a;max-width:94vw}
+.tnb.wait{border-color:#4dd8ff}.tnb.tl{flex-direction:column;gap:2px;top:64px;bottom:auto;border-color:#ffc93c88;text-align:center;font-size:14px;padding:6px 14px}
+.tnb.hidden{display:none}
+.tnb small{display:block;opacity:.75;font-size:12px}
+.tnb .vs{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;font-size:13px}.tnb .vs span{padding:2px 8px;border-radius:99px;background:#ffffff1a}.tnb .vs span.me{background:#ffc93c33;color:#ffd166}
+.tnb button{font:inherit;font-weight:800;cursor:pointer;border-radius:10px;padding:10px 18px;border:1px solid #ffffff33;background:#1e2a40;color:#fff}
+.tnb button.go{background:#ffc93c;border-color:#ffc93c;color:#2a1c00;font-size:17px}
