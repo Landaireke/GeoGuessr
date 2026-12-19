@@ -16,7 +16,7 @@
   // sessiesleutel + toernooi: naar je partij-lobby en na afloop terug (zelfde verbinding, opnieuw aanmelden)
   sock.on("sess", (t) => { sock.auth.t = t; try { sessionStorage.setItem("geo_t", t); } catch {} });
   const reconnect = () => { sock.disconnect(); setTimeout(() => sock.connect(), 300); };
-  sock.on("tgo", (m) => { if (sock.auth.tm) return; sock.auth.tm = m; toast("🏆 Je toernooipartij begint!"); reconnect(); });
+  sock.on("tgo", (m) => { if (sock.auth.tm) return; sock.auth.tm = m; toast("🏆 Your tournament match starts!"); reconnect(); });
   sock.on("tdone", () => { if (!sock.auth.tm) return; delete sock.auth.tm; reconnect(); });
   sock.on("toast", (t) => toast(t));
   const tReady = () => { if (S && S.tn && S.tn.st === "ready") sock.emit("tready", !S.tn.me); };
@@ -26,7 +26,7 @@
     if (!b) { b = document.createElement("div"); b.id = "tnb"; document.body.appendChild(b); b.addEventListener("click", (e) => { if (e.target.closest("#tnReady")) tReady(); }); }
     if (s.tl) {
       const T = s.tl; b.className = "tnb tl";
-      b.innerHTML = s.ph === "lobby" ? `🏆 ${esc(T.nm)}<small>${T.here}/${T.need} spelers aanwezig · start ${T.here >= T.need ? "nu" : `uiterlijk binnen ${T.wait}s`}</small>` : `🏆 ${esc(T.nm)}`;
+      b.innerHTML = s.ph === "lobby" ? `🏆 ${esc(T.nm)}<small>${T.here}/${T.need} players here · starts ${T.here >= T.need ? "now" : `in at most ${T.wait}s`}</small>` : `🏆 ${esc(T.nm)}`;
       return;
     }
     const n = s.tn;
@@ -34,7 +34,7 @@
     if (n.st === "live" && !sock.auth.tm) { sock.auth.tm = n.m; reconnect(); }
     b.className = "tnb " + (n.me ? "wait" : "go");
     b.innerHTML = `<div>🏆 <b>${esc(n.nm)}</b>${n.fin ? " · finale" : ""}<div class="vs">${n.sides.map((sd) => `<span class="${sd.me ? "me" : ""}">${esc(sd.nm)} <small>${sd.r}/${sd.n}</small></span>`).join("")}</div></div>
-      ${n.st === "ready" ? `<button id="tnReady" class="${n.me ? "" : "go"}">${n.me ? "Wachten… (klik/F6: toch niet)" : "✓ READY"}</button>` : "<em>Start…</em>"}`;
+      ${n.st === "ready" ? `<button id="tnReady" class="${n.me ? "" : "go"}">${n.me ? "Waiting… (click/F6: cancel)" : "✓ READY"}</button>` : "<em>Start…</em>"}`;
   }
   let toastT; const toast = (t) => { const el = $("#toast"); el.textContent = t; el.classList.remove("hidden"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.add("hidden"), 2500); };
   sock.on("connect_error", () => toast("Connecting…"));
@@ -64,7 +64,7 @@
   const SETS = [
     ["region", "Map", [["world", "🌍 World"], ["europe", "🇪🇺 Europe"], ["belgium", "🇧🇪 Belgium"]]],
     ["rounds", "Rounds", [[3, "3"], [5, "5"], [7, "7"], [10, "10"]]],
-    ["time", "Time per round", [[30, "30s"], [60, "1 min"], [90, "1:30"], [120, "2 min"], [180, "3 min"], [600, "No limit"]]],
+    ["time", "Time per round", [[30, "30s"], [60, "1 min"], [90, "1:30"], [120, "2 min"], [180, "3 min"], [600, "No limit (10 min max)"]]],
     ["move", "Moving", [[true, "Allowed"], [false, "No move"]]],
   ];
   function lobbyView(s) {

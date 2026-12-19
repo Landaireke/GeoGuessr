@@ -216,7 +216,7 @@ module.exports = function geo(app, io, verify) {
     const pre = L.nextLoc && L.nextLoc.region === L.set.region ? L.nextLoc.p : null; L.nextLoc = null;
     const loc = (pre && (await pre.catch(() => null))) || (await pickLocation(L.set.region));
     if (!lobbies.has(L.code)) return;
-    if (!loc) { L.phase = "lobby"; L.round = 0; sys(L, "⚠️ Geen foto's gevonden, probeer opnieuw."); return emit(L); }
+    if (!loc) { L.phase = "lobby"; L.round = 0; sys(L, "⚠️ No photos found, try again."); return emit(L); }
     // the clock only starts once everybody's photo is on screen (or after 12 s at most)
     L.loc = loc; L.phase = "guess"; L.until = 0; L.waitUntil = now() + 12000; L.started = now();
     for (const p of L.players.values()) { p.guess = null; p.ready = 0; }
@@ -282,7 +282,7 @@ module.exports = function geo(app, io, verify) {
     L.set = { ...L.set, rounds: Math.max(1, Math.min(10, Math.round(+(m.cfg && m.cfg.rounds) || 5))), time: 90, region: "world" };
     L.tourn = { match: m.match, cls: m.cls, name: m.name, sides: m.sides.map((sd) => ({ id: sd.id, name: sd.name, uids: sd.uids })), at: now() };
     L.host = null;
-    sys(L, `🏆 Toernooipartij: ${L.set.rounds} rondes, de hoogste score gaat door.`);
+    sys(L, `🏆 Tournament match: ${L.set.rounds} rounds, the highest score goes through.`);
     for (const C of lobbies.values()) if (!C.tourn && C.code === m.cls) for (const q of C.players.values()) if (q.sock && L.tourn.sides.some((sd) => sd.uids.includes(q.uid))) q.sock.emit("tgo", m.match);
     return L;
   }
@@ -295,17 +295,17 @@ module.exports = function geo(app, io, verify) {
     if (!all && now() - T.at < 90000) return;
     if (here.filter(Boolean).length >= 2) {
       L.round = 0; L.history = []; for (const q of L.players.values()) { q.total = 0; q.inGame = true; q.guess = null; }
-      sys(L, all ? "🏆 Iedereen is er: we beginnen!" : "🏆 Tijd om: we beginnen met wie er is."); nextRound(L); return;
+      sys(L, all ? "🏆 Everyone is here: let's start!" : "🏆 Time's up: we start with whoever is here."); nextRound(L); return;
     }
     const order = here.map((h, i) => [h, i]).sort((a, b) => b[0] - a[0]).map(([, i]) => i);
-    sys(L, here.some(Boolean) ? `🏆 Te weinig spelers opgedaagd: ${T.sides[order[0]].name} gaat door.` : "🏆 Niemand kwam opdagen.");
+    sys(L, here.some(Boolean) ? `🏆 Not enough players showed up: ${T.sides[order[0]].name} goes through.` : "🏆 Nobody showed up.");
     tSend(L, here.some(Boolean) ? order : null);
   }
   function tFinish(L) {
     const T = L.tourn;
     const score = (i) => Math.max(-1, ...T.sides[i].uids.map((u) => (L.players.get(u) ? L.players.get(u).total || 0 : -1)));
     const order = T.sides.map((_, i) => i).sort((a, b) => score(b) - score(a));
-    sys(L, `🏆 ${T.sides[order[0]].name} wint deze partij! Over enkele seconden ga je terug naar je klaslobby.`);
+    sys(L, `🏆 ${T.sides[order[0]].name} wins this match! You go back to your class lobby in a few seconds.`);
     tSend(L, order);
   }
   function tSend(L, order) {
@@ -357,13 +357,13 @@ module.exports = function geo(app, io, verify) {
       if (L.tourn || now() - tBusy < 1500) return; tBusy = now();
       const m = tMatchOf(p.uid); if (!m || m.status !== "ready") return;
       const r = await DB.rpc("srv_tourn_ready", { p_match: m.match, p_uid: p.uid, p_ready: !!on });
-      if (!r) sock.emit("toast", "🏆 Ready melden lukte niet, probeer opnieuw.");
+      if (!r) sock.emit("toast", "🏆 Could not mark you ready, try again.");
       await pollTourn(); p.last = null; emit(L);
     });
     sock.on("settings", (d) => {
       if (L.host !== p.uid || (L.phase !== "lobby" && L.phase !== "final") || !d) return;
       if ([3, 5, 7, 10].includes(d.rounds)) L.set.rounds = d.rounds;
-      if ([30, 60, 90, 120, 180, 0].includes(d.time)) L.set.time = d.time || 600;
+      if ([30, 60, 90, 120, 180, 600, 0].includes(d.time)) L.set.time = d.time || 600; // 600 = "no limit" (10 min max, so nobody can block the round)
       if (REGIONS[d.region]) L.set.region = d.region;
       if (typeof d.move === "boolean") L.set.move = d.move;
       DB.saveSettings("geo", L.code, L.set);
